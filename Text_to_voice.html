@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text to voice</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#e8edf7;--card:#fff;--ink:#16193a;--mute:#5b6285;--line:#c9d1e6;--acc:#3a3fd6;--accInk:#fff;--field:#f3f6fc;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#10122a;--card:#1a1d3d;--ink:#e9ebfb;--mute:#9aa1cc;--line:#2d3263;--acc:#8c91ff;--accInk:#10122a;--field:#12152f}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;justify-content:center;padding:20px 16px}
+main{width:100%;max-width:520px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px}
+h1{font-size:1.5rem;margin:0 0 14px;letter-spacing:-.01em}
+textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px}
+textarea{min-height:180px;resize:vertical}
+.count{color:var(--mute);font-size:.85rem;text-align:right;margin:4px 0 10px}
+.row{display:flex;gap:10px;margin:10px 0 18px}
+button{flex:1;font:inherit;font-weight:600;padding:13px 10px;border-radius:12px;border:1px solid var(--acc);cursor:pointer;background:transparent;color:var(--acc)}
+button.main{background:var(--acc);color:var(--accInk);flex:2}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.ctl{margin:14px 0 0}
+.ctl .top{display:flex;justify-content:space-between;align-items:baseline}
+.ctl output{color:var(--mute);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);margin:6px 0 0}
+.msg{color:var(--mute);font-size:.9rem;min-height:1.4em;margin-top:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Text to voice</h1>
+<label for="t" class="count" style="text-align:left;margin:0 0 6px;display:block">Text to read aloud</label>
+<textarea id="t" placeholder="Type or paste text here…"></textarea>
+<div class="count" id="cnt">0 characters</div>
+
+<div class="row">
+<button id="play" class="main">Play</button>
+<button id="pause" disabled>Pause</button>
+<button id="stop" disabled>Stop</button>
+</div>
+
+<div class="ctl">
+<div class="top"><label for="v">Voice</label></div>
+<select id="v"></select>
+</div>
+<div class="ctl">
+<div class="top"><label for="rate">Speed</label><output id="rateO">1.0x</output></div>
+<input type="range" id="rate" min="0.5" max="3" step="0.1" value="1">
+</div>
+<div class="ctl">
+<div class="top"><label for="pitch">Pitch</label><output id="pitchO">1.0</output></div>
+<input type="range" id="pitch" min="0.5" max="2" step="0.1" value="1">
+</div>
+<div class="ctl">
+<div class="top"><label for="vol">Volume</label><output id="volO">100%</output></div>
+<input type="range" id="vol" min="0" max="1" step="0.05" value="1">
+</div>
+<div class="msg" id="msg" aria-live="polite"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const synth=window.speechSynthesis;
+let voices=[],q=[],idx=0,run=0;
+
+function msg(s){$("msg").textContent=s}
+function setState(playing){
+  $("pause").disabled=!playing;$("stop").disabled=!playing;
+  $("play").textContent=playing?"Restart":"Play";
+  if(!playing)$("pause").textContent="Pause";
+}
+function rank(v){const l=v.lang.toLowerCase();return l.startsWith("hi")?0:l==="en-in"?1:l.startsWith("en")?2:3}
+function loadVoices(){
+  if(!synth)return;
+  const prev=$("v").value;
+  voices=synth.getVoices().slice().sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name));
+  $("v").innerHTML="";
+  voices.forEach(v=>{const o=document.createElement("option");o.value=v.voiceURI;o.textContent=v.name+" ("+v.lang+")";$("v").appendChild(o)});
+  if(prev&&voices.some(v=>v.voiceURI===prev))$("v").value=prev;
+  if(!voices.length)msg("No voices found on this device yet.");
+}
+function chunks(t){
+  const out=[];
+  (t.match(/[^.!?।\n]+[.!?।]*/g)||[]).forEach(s=>{
+    s=s.trim();
+    while(s.length>220){let i=s.lastIndexOf(" ",220);if(i<50)i=220;out.push(s.slice(0,i));s=s.slice(i).trim()}
+    if(s)out.push(s);
+  });
+  return out;
+}
+function next(my){
+  if(my!==run)return;
+  if(idx>=q.length){setState(false);msg("Done.");return}
+  const u=new SpeechSynthesisUtterance(q[idx]);
+  const v=voices.find(x=>x.voiceURI===$("v").value);
+  if(v){u.voice=v;u.lang=v.lang}
+  u.rate=+$("rate").value;u.pitch=+$("pitch").value;u.volume=+$("vol").value;
+  u.onstart=()=>{if(my===run)msg("Reading part "+(idx+1)+" of "+q.length)};
+  u.onend=()=>{if(my!==run)return;idx++;next(my)};
+  u.onerror=e=>{
+    if(my!==run||e.error==="canceled"||e.error==="interrupted")return;
+    setState(false);msg("This voice could not play ("+e.error+"). Try another voice.");
+  };
+  synth.speak(u);
+}
+function play(){
+  if(!synth){msg("This browser does not support speech.");return}
+  const t=$("t").value.trim();
+  if(!t){msg("Type some text first.");return}
+  run++;synth.cancel();
+  if(/[\u0900-\u097F]/.test(t)){
+    const cur=voices.find(x=>x.voiceURI===$("v").value);
+    if(!cur||!cur.lang.toLowerCase().startsWith("hi")){
+      const hi=voices.find(x=>x.lang.toLowerCase().startsWith("hi"));
+      if(hi)$("v").value=hi.voiceURI;else msg("No Hindi voice on this device, so Hindi text may sound wrong.");
+    }
+  }
+  q=chunks(t);idx=0;setState(true);next(run);
+}
+function stop(){run++;if(synth)synth.cancel();setState(false);msg("Stopped.")}
+function pause(){
+  if(synth.paused){synth.resume();$("pause").textContent="Pause"}
+  else if(synth.speaking){synth.pause();$("pause").textContent="Resume"}
+}
+$("play").onclick=play;
+$("stop").onclick=stop;
+$("pause").onclick=pause;
+$("t").oninput=()=>{$("cnt").textContent=$("t").value.length+" characters"};
+$("rate").oninput=()=>{$("rateO").textContent=(+$("rate").value).toFixed(1)+"x"};
+$("pitch").oninput=()=>{$("pitchO").textContent=(+$("pitch").value).toFixed(1)};
+$("vol").oninput=()=>{$("volO").textContent=Math.round($("vol").value*100)+"%"};
+if(synth){loadVoices();synth.onvoiceschanged=loadVoices}else{msg("This browser does not support speech.");$("play").disabled=true}
+addEventListener("pagehide",()=>{if(synth)synth.cancel()});
+</script>
+</body>
+</html>
